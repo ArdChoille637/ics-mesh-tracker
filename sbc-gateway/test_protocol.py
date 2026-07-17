@@ -151,6 +151,24 @@ def test_unsplit_oversize_would_be_dropped():
     assert all(HEADER_SIZE + len(b) <= ESPNOW_MAX_FRAME for b in batch.split_frames())
 
 
+def test_node_id_from_mac_matches_firmware():
+    # Must reproduce firmware espnow_mesh.cpp node_id_from_mac() bit-for-bit —
+    # the SBC uses it to identify the gateway from its USB MAC. Sample MACs:
+    from protocol import node_id_from_mac, parse_mac
+    known = {
+        "02:00:00:00:00:01": 735,  # gateway
+        "02:00:00:00:00:02": 150,   # team lead
+        "02:00:00:00:00:05": 7315,  # field 1
+        "02:00:00:00:00:04": 1376,  # field 2
+    }
+    for mac, expect in known.items():
+        assert node_id_from_mac(parse_mac(mac)) == expect, mac
+    # colon-less form (some hosts) parses identically
+    assert parse_mac("020000000001") == parse_mac("02:00:00:00:00:01")
+    # junk -> None (never a bogus anchor)
+    assert parse_mac("not-a-mac") is None and parse_mac("DEAD") is None
+
+
 def test_telemetry_payload_round_trip():
     # Base-payload fidelity (the kind of round-trip already validated in the
     # project) — the batch tests lean on this holding.

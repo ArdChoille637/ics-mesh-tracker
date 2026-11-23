@@ -1,4 +1,5 @@
 #include "captive_portal.h"
+#include "html_escape.h"
 #include <WiFi.h>
 #include <WebServer.h>
 #include <DNSServer.h>
@@ -41,7 +42,7 @@ String pageShell(const String& title, const String& body) {
 }
 
 void handleRoot() {
-  String body = "<h2>" + g_owner->node_label_ + "</h2>";
+  String body = "<h2>" + htmlEscape(g_owner->node_label_) + "</h2>";
   body += "<p>Node ID: " + String(g_owner->self_node_id_) + "</p>";
   body += "<p>PAR status: <b>" + String(parLabel(g_owner->current_par_)) + "</b></p>";
   body += "<form method='POST' action='/par'>";
@@ -70,7 +71,8 @@ void handleIcs214() {
   body += "<textarea name='text' rows='2' placeholder='Log entry...'></textarea>";
   body += "<button class='ok'>Add entry</button></form><hr><table><tr><th>Time (ms)</th><th>Node</th><th>Entry</th></tr>";
   for (auto it = log.entries.rbegin(); it != log.entries.rend(); ++it) {
-    body += "<tr><td>" + String(it->timestamp_ms) + "</td><td>" + String(it->author_node_id) + "</td><td>" + it->text + "</td></tr>";
+    // it->text is free text that can originate from ANY node over the air — escape it.
+    body += "<tr><td>" + String(it->timestamp_ms) + "</td><td>" + String(it->author_node_id) + "</td><td>" + htmlEscape(it->text) + "</td></tr>";
   }
   body += "</table>";
   g_server.send(200, "text/html", pageShell("ICS-214", body));
@@ -100,7 +102,7 @@ void handleIcs205() {
   } else {
     body += "<table><tr><th>Channel</th><th>Freq/Tone</th><th>Assignment</th></tr>";
     for (const auto& c : plan.channels) {
-      body += "<tr><td>" + c.name + "</td><td>" + c.freq_or_tone + "</td><td>" + c.assignment + "</td></tr>";
+      body += "<tr><td>" + htmlEscape(c.name) + "</td><td>" + htmlEscape(c.freq_or_tone) + "</td><td>" + htmlEscape(c.assignment) + "</td></tr>";
     }
     body += "</table>";
   }
@@ -114,10 +116,10 @@ void handleIcs201() {
   if (!have || b.incident_name.length() == 0) {
     body += "<p><i>No briefing synced yet from command.</i></p>";
   } else {
-    body += "<p><b>Incident:</b> " + b.incident_name + "</p>";
-    body += "<p><b>IC:</b> " + b.incident_commander + "</p>";
-    body += "<p><b>Objectives:</b><br>" + b.objectives + "</p>";
-    body += "<p><b>Situation:</b><br>" + b.situation_summary + "</p>";
+    body += "<p><b>Incident:</b> " + htmlEscape(b.incident_name) + "</p>";
+    body += "<p><b>IC:</b> " + htmlEscape(b.incident_commander) + "</p>";
+    body += "<p><b>Objectives:</b><br>" + htmlEscape(b.objectives) + "</p>";
+    body += "<p><b>Situation:</b><br>" + htmlEscape(b.situation_summary) + "</p>";
   }
   g_server.send(200, "text/html", pageShell("ICS-201", body));
 }

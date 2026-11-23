@@ -54,10 +54,21 @@ authoritative if they ever drift).
   heading uncertainty. On-node sampling is a fixed 100 Hz MPU6050-FIFO drain,
   decoupled from the radio-perturbed main loop (item 1.5).
 - **TELEMETRY_BATCH** (TEAM_LEAD → GATEWAY / SBC only): array of TELEMETRY
-  payloads collected from the lead's team, sent every 1s regardless of
-  whether members' individual reports changed, so the SBC always has a
-  full team snapshot. A team larger than 4 members is split across multiple
-  ESP-NOW frames — see *Transport specifics* below.
+  payloads collected from the lead's team, built every 1s. **Each member
+  report is forwarded at most once**: a batch carries only the members that
+  reported since the previous batch, and may be empty (count 0 — still sent,
+  it doubles as the lead's anchor ping). `step_count` is a per-report *delta*, so
+  replaying a stale payload would move the member again and refresh its
+  liveness; a member that stops reporting therefore simply stops appearing,
+  and the SBC's staleness logic (`fusion.STALE_AGE_S`) is what flags it. If
+  several reports from one member land between batches, the lead sums their
+  `step_count` (saturating at 255) with a step-weighted `stride_mm`; all other
+  fields are latest-wins. Members silent for 60 s are dropped from the lead's
+  12-slot roster (slot housekeeping only — not an accountability signal).
+  Implemented in `firmware/src/mesh/team_batch.h`. **The SBC must treat a
+  member's presence in a batch as "reported just now"** — which is why the lead
+  must never pad a batch with old data. A team larger than 4 members is split
+  across multiple ESP-NOW frames — see *Transport specifics* below.
 - **PAR_UPDATE**: explicit accountability status change — `OK`, `EMERGENCY`,
   `MAYDAY`, `OUT_OF_CONTACT` (set by watchdog when a node hasn't been heard
   from in > 45s). Sent immediately, out of band from the periodic

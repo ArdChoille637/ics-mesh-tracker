@@ -140,16 +140,24 @@ function label(px, py, n, color) {
   ctx.fillText(`#${n.node_id}${tag}`, px + 11, py + 4);
 }
 
+// Escape anything that did not originate in this page before it goes through
+// innerHTML. ICS-214 text arrives over an UNAUTHENTICATED radio link (any ESP-NOW/
+// BLE device in range can author an entry), so it must never be parsed as markup.
+function esc(v) {
+  return String(v).replace(/[&<>"']/g, c => (
+    {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+}
+
 function renderTable() {
   const tbody = document.querySelector('#node-table tbody');
   tbody.innerHTML = '';
   for (const n of latestNodes) {
     const tr = document.createElement('tr');
     const g = n.grade || (n.is_anchor ? 'anchor' : 'topology');
-    tr.innerHTML = `<td>${n.is_anchor ? '★ ' : ''}${n.node_id}</td>
-      <td class="grade-${g}">${g}</td>
-      <td class="status-${n.par_status}">${n.par_status}</td>
-      <td>${n.age_s}s</td>`;
+    tr.innerHTML = `<td>${n.is_anchor ? '★ ' : ''}${esc(n.node_id)}</td>
+      <td class="grade-${esc(g)}">${esc(g)}</td>
+      <td class="status-${esc(n.par_status)}">${esc(n.par_status)}</td>
+      <td>${esc(n.age_s)}s</td>`;
     tbody.appendChild(tr);
   }
 }
@@ -190,7 +198,7 @@ async function refreshLog() {
     const entries = await res.json();
     const el = document.getElementById('ics214-log');
     el.innerHTML = entries.map(e =>
-      `<div class="log-entry"><div class="meta">node ${e.node_id} · ${new Date(e.received_at_s * 1000).toLocaleTimeString()}</div>${e.text}</div>`
+      `<div class="log-entry"><div class="meta">node ${esc(e.node_id)} · ${new Date(e.received_at_s * 1000).toLocaleTimeString()}</div>${esc(e.text)}</div>`
     ).join('');
   } catch (e) { /* SBC service may still be starting up; next interval retries */ }
 }

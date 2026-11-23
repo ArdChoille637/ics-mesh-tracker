@@ -164,6 +164,14 @@ every member recovered. See the frame math in
 `firmware/src/mesh/espnow_mesh.cpp` (`sendTelemetryBatch`) and its Python
 mirror in `sbc-gateway/protocol.py` (`TelemetryBatchPayload.split_frames`).
 
+Firmware logic that has no Arduino dependency (the team lead's batch aggregator,
+the portal's HTML escaping) is unit-tested on the host with just `g++` — no
+PlatformIO or board needed — including a ThreadSanitizer pass:
+
+```
+firmware/host_tests/run.sh
+```
+
 ## Using it in the field
 
 - **On-node captive portal**: join `ICS-<node_id>`'s WiFi AP from any

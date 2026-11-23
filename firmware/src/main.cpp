@@ -11,6 +11,7 @@
 #include "board_pins.h"
 #include "mesh/espnow_mesh.h"
 #include "mesh/gateway_bridge.h"
+#include "mesh/team_batch.h"
 #include "imu/mpu6050_driver.h"
 #include "imu/step_pdr.h"
 #include "ble/ics_ble_service.h"
@@ -51,9 +52,12 @@ uint32_t g_last_sd_tele_ms = 0;
 uint32_t g_last_hb_ms = 0;
 uint16_t g_uplink_node = 0;  // team lead (for FIELD) or gateway (for TEAM_LEAD), 0 = not yet discovered
 
-// TEAM_LEAD only: buffered telemetry from its own team members, flushed as
-// a TELEMETRY_BATCH on each aggregation cycle.
-TelemetryBatchPayload g_team_batch;
+// TEAM_LEAD only: its team's member reports, forwarded as a TELEMETRY_BATCH on
+// each aggregation cycle. Each report goes up AT MOST ONCE (step_count is a
+// per-report delta — replaying a stale one made a silent responder keep walking
+// and never go stale on the SBC); see mesh/team_batch.h.
+TeamBatchAggregator g_team;
+TelemetryBatchPayload g_batch_out;   // scratch for the frame set sent each cycle
 
 void applyParStatus(ParStatus s) {
   g_par_status = s;
@@ -141,24 +145,14 @@ void setupFieldOrLead() {
 
 void setupTeamLead() {
   setupFieldOrLead();  // includes the SD mount attempt (shared with FIELD)
-  g_team_batch.count = 0;
 
   // Team lead relays its team's telemetry upward, and also forwards
   // ICS-214 entries / PAR updates it receives from its own team FIELD
   // nodes on to the gateway (or holds them if no gateway is in range yet
   // — this is the "strike-team-only, no SBC" deployment mode).
+  // Runs on the ESP-NOW/WiFi task; the aggregator is internally locked.
   mesh.onTelemetry([](uint16_t from_node, const TelemetryPayload& t) {
-    for (uint8_t i = 0; i < g_team_batch.count; i++) {
-      if (g_team_batch.member[i].node_id == from_node) {
-        g_team_batch.member[i].telemetry = t;
-        return;
-      }
-    }
-    if (g_team_batch.count < kMaxTelemetryBatch) {
-      g_team_batch.member[g_team_batch.count].node_id = from_node;
-      g_team_batch.member[g_team_batch.count].telemetry = t;
-      g_team_batch.count++;
-    }
+    g_team.onReport(from_node, t, millis());
   });
   mesh.onParUpdate([](uint16_t from_node, const ParUpdatePayload& p) {
     Serial.printf("[lead] PAR from %u: %d\n", from_node, (int)p.status);
@@ -239,25 +233,21 @@ void loop() {
     g_last_telemetry_ms = now;
     TelemetryPayload self_t = buildOwnTelemetry();
     ble.notifyTelemetry(self_t);
-    // fold self into the batch too, so the SBC/phone sees the lead's own position
-    if (g_team_batch.count < kMaxTelemetryBatch) {
-      bool found = false;
-      for (uint8_t i = 0; i < g_team_batch.count; i++) {
-        if (g_team_batch.member[i].node_id == mesh.selfNodeId()) { g_team_batch.member[i].telemetry = self_t; found = true; break; }
-      }
-      if (!found) {
-        g_team_batch.member[g_team_batch.count].node_id = mesh.selfNodeId();
-        g_team_batch.member[g_team_batch.count].telemetry = self_t;
-        g_team_batch.count++;
-      }
-    }
-    if (g_uplink_node) mesh.sendTelemetryBatch(g_uplink_node, g_team_batch);
+    // fold self into the roster too, so the SBC/phone sees the lead's own position
+    g_team.onReport(mesh.selfNodeId(), self_t, now);
+    // Reclaim slots of members silent for a long time, then forward only the
+    // members that reported since the last cycle. Draining happens even with no
+    // uplink: a delta that couldn't be sent now must not be replayed later as if
+    // it were current (an empty batch is still sent — the SBC anchor ping).
+    g_team.evictSilent(now);
+    g_team.drainFresh(g_batch_out);
+    if (g_uplink_node) mesh.sendTelemetryBatch(g_uplink_node, g_batch_out);
 
     // Periodic team snapshot to the SD field record (every ~5 s, not every
     // beat — enough to reconstruct the incident, easy on the card).
     if (now - g_last_sd_tele_ms > 5000) {
       g_last_sd_tele_ms = now;
-      sd_logger.logEvent("TELE", String("team=") + g_team_batch.count +
+      sd_logger.logEvent("TELE", String("team=") + g_team.memberCount() +
                                  " steps=" + self_t.step_count +
                                  " hdg_mrad=" + self_t.heading_mrad +
                                  " par=" + (int)self_t.par_status);
@@ -281,7 +271,7 @@ void loop() {
                   imu_driver.present() ? 1 : 0,
                   sd_logger.present() ? 1 : 0,
                   (unsigned)mesh.neighborRssi().size(),
-                  (unsigned)g_team_batch.count,
+                  (unsigned)g_team.memberCount(),
                   (unsigned)sd_logger.dropped(),
                   (unsigned long)(now / 1000));
   }

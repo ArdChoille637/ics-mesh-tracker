@@ -1,5 +1,49 @@
 # Changelog
 
+## Unreleased — Team-batch replay fix + ICS-214 XSS fix
+
+Two defects found in a repo review, both fixed.
+
+**1. A silent responder kept walking and never went stale (TEAM_LEAD batch replay).**
+`TelemetryPayload.step_count` is a per-report *delta*, but the lead kept each
+member's last payload in a fixed array and re-sent the whole array every second,
+forever. The SBC re-applied those steps on every ingest (phantom walking — two
+real steps replayed for 60 s moved a node ~68 m in a reproduction against the real
+`fusion.py`) and every replay reset the node's staleness clock, so a possibly-downed
+responder stayed "live". Even for a healthy member, report/send jitter meant a
+report was forwarded 0, 1 or 2 times, silently dropping or double-counting steps.
+
+- New `firmware/src/mesh/team_batch.h` (`TeamBatchAggregator`): each report is
+  forwarded **at most once**; unsent reports from one member are merged (steps
+  summed, saturating at 255, step-weighted stride) so jitter loses nothing; members
+  silent >60 s are evicted to reclaim one of the 12 slots; a mutex guards the state
+  shared by the ESP-NOW/WiFi task and `loop()`. `main.cpp` uses it in place of the
+  raw `g_team_batch` array. An empty batch is still sent (anchor ping).
+- Deltas are drained even with no uplink, so a stale delta is never replayed later.
+  (Buffering deltas through an uplink outage is a separate, still-open item.)
+- `docs/protocol.md` corrected: it said the batch was resent "regardless of whether
+  members' reports changed" — that is exactly the behavior removed.
+- The 60 s eviction is a placeholder pending the Science 3.2 doctrine grounding.
+
+**2. Stored XSS from unauthenticated radio input.** ICS-214 text (and the ICS-201/205
+fields) can be authored by any ESP-NOW/BLE device in range, and was spliced raw into
+HTML in `static/map.html` (`innerHTML`) and the on-node captive portal. Now escaped at
+the point of output (stored text stays verbatim) — `esc()` in `map.html`, and a
+templated `htmlEscape` (`firmware/src/webportal/html_escape.h`) used for every
+free-text field in `captive_portal.cpp`.
+
+**Verified:** `firmware/host_tests/run.sh` — 13 aggregator tests + 6 escape tests, the
+aggregator also under ThreadSanitizer (host g++, no PlatformIO). XSS checked end to
+end in headless Chromium against the real server: a framed ICS214 packet written to a
+pty standing in for the gateway's USB port → serial parser → SQLite → `/api/ics214` →
+map. Before the fix the payload executed (`window.__pwned` set, injected `<img>` in the
+DOM); after, it renders as literal text. Python suites unchanged: 7/7, 10/10, 12/12.
+**Not verified:** the firmware itself was **not compiled with PlatformIO or flashed**
+(none in the build environment) — the Arduino-side edits in `main.cpp` /
+`captive_portal.cpp` are un-built; do `pio run -e team_lead -e field` before flashing.
+Still open (noted, not changed): the portal's PAR handler casts an unvalidated int to
+`ParStatus`; the mesh/BLE link remains unauthenticated and unencrypted.
+
 ## Unreleased — Gateway-anchored map (reconciled with the QGIS plugin route)
 
 The map now anchors on the **gateway** — the one node whose real position is

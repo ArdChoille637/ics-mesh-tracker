@@ -495,6 +495,10 @@ exist. Flag any doctrine that *should* drive them (esp. 3.2), but the implementa
   dropped entirely if no uplink is currently known. (Your 4.3/4.5 findings inform the required repeat count.)
 - **Team-batch members never expire** — a downed responder's last PAR=OK is re-sent every 1 s forever,
   indistinguishable from live. (Ground the eviction threshold via 3.2; implementation is Code's.)
+  **✔ FIXED (Code):** `firmware/src/mesh/team_batch.h` — each report is forwarded at most once, so a silent
+  member just stops appearing and the SBC ages it stale (15 s). The lead also evicts members silent >60 s
+  to free roster slots; that **60 s is a placeholder still awaiting the 3.2 grounding.** The same replay
+  also re-applied `step_count` deltas (phantom walking); fixed by the same change.
 - **IMU deltas destroyed during uplink outage** — `popDelta()` zeroes the accumulator every cycle even when
   there's no uplink, despite a comment claiming telemetry is "held locally." (Buffering policy is Code's.)
 - **Role/team via captive portal + NVS** — documented, but they're **compile-time flags only**; no config page,
